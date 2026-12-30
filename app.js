@@ -84,8 +84,13 @@ async function replan() {
   try { await Reel.region(p); dirty = true; } catch { $('note').textContent = 'Some sharper map tiles did not load, so parts may look soft.'; }
 }
 let pend = null; const show = t => { pend = t.id; plan(); };
+let falls = 0; async function recover() {   // the phone took the 3D map's memory back: start it again, lighter
+  booted = false; $('wait').hidden = false; if (++falls > 2) { $('wait').textContent = 'The map ran out of memory. Close other tabs and reload the page.'; return; }
+  $('wait').textContent = 'Reloading the map…'; try { await Reel.again(); booted = true; await replan(); } catch { $('wait').textContent = 'The map could not start again. Reload the page.'; }
+}
+if (location.search.includes('info')) setInterval(() => { if (booted) $('note').textContent = Reel.info(); }, 1500);
 function tick(ts) {
-  requestAnimationFrame(tick); const dt = Math.min(.1, (ts - lastT) / 1000); lastT = ts; if (!plan0 || busy || !seen || document.hidden) return;
+  requestAnimationFrame(tick); if (booted && !busy && Reel.lost()) { recover(); return; } const dt = Math.min(.1, (ts - lastT) / 1000); lastT = ts; if (!plan0 || busy || !seen || document.hidden) return;
   if (playing) { now += dt; if (au && !au.paused && Math.abs(au.currentTime - now) > .25) now = au.currentTime; if (now >= plan0.total - .02) { now = 0; sync(true); } dirty = true; }
   if (dirty) { dirty = false; Reel.draw(plan0, Math.floor(now * Reel.FPS), cv); if (document.activeElement !== $('seek') || playing) $('seek').value = now / plan0.total * 1000; }
 }

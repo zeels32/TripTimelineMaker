@@ -183,27 +183,35 @@ void main(){
  if(e>0.)c=mix(c,textureLod(reg,u,log2(max(1.,fp*dens))).rgb,smoothstep(0.,.03,e));
  c=mix(c*.9,hz,smoothstep(150.,170.,abs(q.y+C.y)));float r=hi*dl/dref,f=1.-exp(-pow(max(0.,(r-.95)*.75),1.6));o=vec4(mix(c,hz,f),1.);}`;
   let gl, glc, U, tex = {}, regKey = '', B = [0, 1, 0, 1], dens = 1, MAXT = 4096;
+  // Safari and every iPhone browser: ImageBitmap textures can come out black or missing there, and graphics memory is tight.
+  const WK = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg|Android/.test(navigator.userAgent); let shrink = 1;
   function initGL() {
-    glc = document.createElement('canvas'); gl = glc.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+    tex = {}; regKey = ''; glc = document.createElement('canvas'); glc.width = 540; glc.height = 960; glc.addEventListener('webglcontextlost', e => e.preventDefault()); gl = glc.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
     if (!gl) throw new Error('This browser has no WebGL 2, which the 3D map needs.');
     const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
     const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(p); gl.useProgram(p);
     U = n => gl.getUniformLocation(p, n); const u = {}; for (const n of ['R', 'C', 'O', 'rt', 'up', 'fw', 'foc', 'ex', 'dref', 'dens', 'cl', 'B', 'base', 'reg', 'demw', 'demi']) u[n] = U(n); U = u;
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); const l = gl.getAttribLocation(p, 'p'); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0);
     ['base', 'reg', 'demw', 'demi'].forEach((n, i) => gl.uniform1i(U[n], i)); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-    MAXT = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), matchMedia('(pointer:coarse)').matches ? 4096 : 6144);
+    MAXT = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), (WK ? 3072 : matchMedia('(pointer:coarse)').matches ? 4096 : 6144) / shrink);
   }
-  function setTex(name, unit, img, mip) {
+  function setTex(name, unit, img, mip, one) {
     if (tex[name]) gl.deleteTexture(tex[name]); const t = tex[name] = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img); if (mip) gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texImage2D(gl.TEXTURE_2D, 0, one ? gl.R8 : gl.RGBA, one ? gl.RED : gl.RGBA, gl.UNSIGNED_BYTE, img); img.close?.(); if (mip) gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, unit === 0 || unit === 2 ? gl.REPEAT : gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
-  const bmp = async path => createImageBitmap(await Reel.get(path), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  const bmp1 = async path => {
+    const b = await Reel.get(path); if (!WK) return createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const im = new Image(), u = URL.createObjectURL(b.type.startsWith('image/') ? b : new Blob([b], { type: 'image/webp' })); im.src = u; im.close = () => { URL.revokeObjectURL(u); im.removeAttribute('src'); };
+    try { await im.decode(); } catch (e) { im.close(); throw e; } return im;
+  };
+  const bmp = path => bmp1(path).catch(() => new Promise(r => setTimeout(r, 400)).then(() => bmp1(path)));   // one more try for a dropped request
+  function blank() { const c = document.createElement('canvas'); c.width = c.height = 4; c.getContext('2d').fillRect(0, 0, 4, 4); setTex('reg', 1, c, true); B = [900, 901, 0, 1]; }
   async function init(onStep) {
     initGL(); const s = ['map/base.webp', 'map/dem_w.webp', 'map/dem_i.webp']; let n = 0;
     const [b, w, i] = await Promise.all(s.map(p => bmp(p).then(x => { onStep?.(++n / 3); return x; })));
-    setTex('base', 0, b, true); setTex('demw', 2, w); setTex('demi', 3, i); const c = document.createElement('canvas'); c.width = c.height = 4; c.getContext('2d').fillRect(0, 0, 4, 4); setTex('reg', 1, c, true); B = [900, 901, 0, 1];
+    setTex('base', 0, b, true); setTex('demw', 2, w, false, true); setTex('demi', 3, i, false, true); blank();
   }
   // Sharper imagery for the part of the world these trips cover, put together from the tiles it touches.
   async function region(P, onStep, box, pad = 1) {
@@ -211,17 +219,19 @@ void main(){
     let x0 = Math.floor(a[0] - w), x1 = Math.ceil(a[1] + w), y0 = Math.max(-84, Math.floor(la0 - h)), y1 = Math.min(84, Math.ceil(la1 + h)); if (x1 - x0 > 360) { x0 = -180; x1 = 180; }
     const key = [x0, x1, y0, y1].join(); if (key === regKey) return; const my = regKey = key;
     const inI = [x0 < 100 && x1 > 64 && y0 < 40 && y1 > 4], dn = Math.min(inI[0] ? 240 : 60, MAXT / Math.max(x1 - x0, y1 - y0)), TW = Math.round((x1 - x0) * dn), TH = Math.round((y1 - y0) * dn), jobs = [];
-    for (let k = Math.floor((x0 + 180) / 45); k * 45 - 180 < x1; k++) for (let r = Math.floor((90 - y1) / 45); 90 - r * 45 > y0; r++) jobs.push([`map/w${r}${((k % 8) + 8) % 8}.webp`, k * 45 - 180, 90 - r * 45, 45]);
+    const inside = dn > 46 && x0 >= 64 && x1 <= 100 && y0 >= 4 && y1 <= 40;   // the detailed tiles cover it all
+    if (!inside) for (let k = Math.floor((x0 + 180) / 45); k * 45 - 180 < x1; k++) for (let r = Math.floor((90 - y1) / 45); 90 - r * 45 > y0; r++) jobs.push([`map/w${r}${((k % 8) + 8) % 8}.webp`, k * 45 - 180, 90 - r * 45, 45]);
     const nW = jobs.length; if (dn > 46) for (let k = 0; k < 6; k++) for (let r = 0; r < 6; r++) { const lo = 64 + k * 6, la = 40 - r * 6; if (lo < x1 && lo + 6 > x0 && la > y0 && la - 6 < y1) jobs.push([`map/i${r}${k}.webp`, lo, la, 6]); }
-    const t = gl.createTexture(); let done = 0; const lv = Math.floor(Math.log2(Math.max(TW, TH))) + 1;
+    if (WK) blank();   // free the old one first
+    const t = gl.createTexture(), par = WK ? 1 : 4; let done = 0; const lv = Math.floor(Math.log2(Math.max(TW, TH))) + 1;
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, lv, gl.RGBA8, TW, TH);
     const cv = document.createElement('canvas'), cx = cv.getContext('2d', { alpha: false }), put = async ([p, lo, la, sz]) => {
-      const im = await bmp(p); if (my !== regKey) return; const X0 = Math.max(0, Math.round((lo - x0) * dn)), X1 = Math.min(TW, Math.round((lo + sz - x0) * dn)), Y0 = Math.max(0, Math.round((y1 - la) * dn)), Y1 = Math.min(TH, Math.round((y1 - la + sz) * dn)); if (X1 <= X0 || Y1 <= Y0) return;
+      const im = await bmp(p); if (my !== regKey) { im.close?.(); return; } const X0 = Math.max(0, Math.round((lo - x0) * dn)), X1 = Math.min(TW, Math.round((lo + sz - x0) * dn)), Y0 = Math.max(0, Math.round((y1 - la) * dn)), Y1 = Math.min(TH, Math.round((y1 - la + sz) * dn)); if (X1 <= X0 || Y1 <= Y0) return;
       const s = im.width / (sz * dn); cv.width = X1 - X0; cv.height = Y1 - Y0; cx.imageSmoothingQuality = 'high'; cx.drawImage(im, (X0 - (lo - x0) * dn) * s, (Y0 - (y1 - la) * dn) * s, (X1 - X0) * s, (Y1 - Y0) * s, 0, 0, X1 - X0, Y1 - Y0); im.close?.();
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, t); gl.texSubImage2D(gl.TEXTURE_2D, 0, X0, Y0, gl.RGBA, gl.UNSIGNED_BYTE, cv); onStep?.(++done / jobs.length);
       if (tex.reg !== t) gl.bindTexture(gl.TEXTURE_2D, tex.reg);
     };
-    try { for (const part of [jobs.slice(0, nW), jobs.slice(nW)]) for (let i = 0; i < part.length; i += 4) await Promise.all(part.slice(i, i + 4).map(put)); }
+    try { for (const part of [jobs.slice(0, nW), jobs.slice(nW)]) for (let i = 0; i < part.length; i += par) await Promise.all(part.slice(i, i + par).map(put)); }
     catch (e) { if (my === regKey) regKey = ''; gl.deleteTexture(t); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex.reg); throw e; }
     if (my !== regKey) { gl.deleteTexture(t); return; }
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -236,7 +246,7 @@ void main(){
 
   function idle(cv) {   // no trips yet: the bare map
     if (glc.width !== cv.width || glc.height !== cv.height) { glc.width = cv.width; glc.height = cv.height; } const c = camera({ cam: [[79, mY(19), Math.log(26), 34, -4]], N: 1 }, 0), cl = Math.cos(latOf(c.cy) * RAD);
-    gl.viewport(0, 0, glc.width, glc.height); gl.uniform2f(U.R, glc.width, glc.height); gl.uniform2f(U.C, c.cx, c.cy); gl.uniform3fv(U.O, c.o); gl.uniform3fv(U.rt, c.r); gl.uniform3fv(U.up, c.u); gl.uniform3fv(U.fw, c.fw); gl.uniform1f(U.foc, F * cv.width / W); gl.uniform1f(U.ex, 6); gl.uniform1f(U.dref, c.d); gl.uniform1f(U.dens, dens); gl.uniform1f(U.cl, cl); gl.uniform4fv(U.B, B); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.viewport(0, 0, glc.width, glc.height); gl.uniform2f(U.R, glc.width, glc.height); gl.uniform2f(U.C, c.cx, c.cy); gl.uniform3fv(U.O, c.o); gl.uniform3fv(U.rt, c.r); gl.uniform3fv(U.up, c.u); gl.uniform3fv(U.fw, c.fw); gl.uniform1f(U.foc, F * cv.width / W); gl.uniform1f(U.ex, 6); gl.uniform1f(U.dref, c.d); gl.uniform1f(U.dens, dens); gl.uniform1f(U.cl, cl); gl.uniform4fv(U.B, B); gl.drawArrays(gl.TRIANGLES, 0, 3); if (WK) gl.finish();
     const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.drawImage(glc, 0, 0);
   }
 
@@ -257,7 +267,7 @@ void main(){
     const k = cv.width / W, t = f / FPS, c = camera(P, f), g = cv.getContext('2d'), tl = latOf(c.cy), cl = Math.cos(tl * RAD), dkm = c.d * 111.32 * cl, ex = 1.8 + Math.min(dkm, 2600) / 420, S = P.st;
     if (glc.width !== cv.width || glc.height !== cv.height) { glc.width = cv.width; glc.height = cv.height; }
     gl.viewport(0, 0, glc.width, glc.height); gl.uniform2f(U.R, glc.width, glc.height); gl.uniform2f(U.C, c.cx, c.cy); gl.uniform3fv(U.O, c.o); gl.uniform3fv(U.rt, c.r); gl.uniform3fv(U.up, c.u); gl.uniform3fv(U.fw, c.fw);
-    gl.uniform1f(U.foc, F * k); gl.uniform1f(U.ex, ex); gl.uniform1f(U.dref, c.d); gl.uniform1f(U.dens, dens); gl.uniform1f(U.cl, cl); gl.uniform4fv(U.B, B); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.uniform1f(U.foc, F * k); gl.uniform1f(U.ex, ex); gl.uniform1f(U.dref, c.d); gl.uniform1f(U.dens, dens); gl.uniform1f(U.cl, cl); gl.uniform4fv(U.B, B); gl.drawArrays(gl.TRIANGLES, 0, 3); if (WK) gl.finish();
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.drawImage(glc, 0, 0); g.setTransform(k, 0, 0, k, 0, 0); g.lineCap = g.lineJoin = 'round';
     let v = g.createLinearGradient(0, 0, 0, 620); v.addColorStop(0, 'rgba(4,8,14,.62)'); v.addColorStop(1, 'rgba(4,8,14,0)'); g.fillStyle = v; g.fillRect(0, 0, W, 620); v = g.createLinearGradient(0, 1300, 0, H); v.addColorStop(0, 'rgba(4,8,14,0)'); v.addColorStop(1, 'rgba(4,8,14,.5)'); g.fillStyle = v; g.fillRect(0, 1300, W, 620);
     // routes
@@ -315,5 +325,5 @@ void main(){
       text(g, 'Imagery: NASA Blue Marble  ·  Terrain: NOAA ETOPO 2022  ·  Routes and distances approximate', W / 2, 1712, 19, 500, { a: b, al: 'center', c: '#cdcdcd' });
     }
   }
-  return { W, H, FPS, COLORS, NAMES, build, route, lenOf, km, loadNet, init, region, draw, idle, dates, D, MON, setIcons: o => { for (const k in o) icons[k] = new Path2D(o[k]); }, get: null, lost: () => gl?.isContextLost(), density: () => dens };
+  return { W, H, FPS, COLORS, NAMES, build, route, lenOf, km, loadNet, init, region, draw, idle, dates, D, MON, setIcons: o => { for (const k in o) icons[k] = new Path2D(o[k]); }, get: null, lost: () => gl?.isContextLost(), again: () => { shrink = Math.min(4, shrink * 2); return init(); }, info: () => `${WK ? 'WebKit' : 'other'}, map ${B[0] === 900 ? 'basic' : Math.round(dens) + ' px/deg'}, texture ${MAXT} of ${gl.getParameter(gl.MAX_TEXTURE_SIZE)}, retries ${Math.log2(shrink)}, error ${gl.getError()}, lost ${gl.isContextLost()}`, density: () => dens };
 })();
